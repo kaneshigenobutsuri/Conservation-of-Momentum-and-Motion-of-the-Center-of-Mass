@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ばねでつながれた物体との衝突シミュレーション</title>
+    <style>
+        :root {
+            --primary: #2563eb;
+            --primary-hover: #1d4ed8;
+            --bg: #f8fafc;
+            --panel-bg: #ffffff;
+            --text: #1e293b;
+            --border: #e2e8f0;
+            --vA-color: #8b5cf6; /* 紫 */
+            --vB-color: #ef4444; /* 赤 */
+            --vC-color: #3b82f6; /* 青 */
+            --vG-color: #10b981; /* 緑（重心） */
+            --dx-color: #10b981; /* 緑 */
+            --f-color: #f97316;  /* オレンジ（力） */
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            font-family: 'Helvetica Neue', Arial, 'Hiragino Kaku Gothic ProN', 'Hiragino Sans', Meiryo, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            line-height: 1.5;
+            overflow-y: auto; /* スワイプ・スクロール許可 */
+        }
+
+        .header {
+            background-color: var(--panel-bg);
+            padding: 0.5rem 1rem;
+            border-bottom: 1px solid var(--border);
+            box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+        }
+
+        .header h1 { font-size: 1.1rem; font-weight: 600; margin: 0; }
+
+        .container {
+            display: flex;
+            flex-direction: column;
+            padding: 0.5rem;
+            gap: 0.5rem;
+            max-width: 1400px;
+            margin: 0 auto;
+            height: calc(100vh - 3rem); /* 画面内に収める */
+        }
+
+        .bottom-area {
+            display: flex;
+            flex-direction: row;
+            gap: 0.5rem;
+            flex: 1;
+            min-height: 0;
+        }
+
+        .graph-container {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .canvas-container {
+            background-color: var(--panel-bg);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 0.5rem;
+            box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05);
+            position: relative;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .canvas-container.top-sim {
+            flex: 0 0 auto;
+            max-height: 40vh; /* 上部は最大でも画面の40%の高さ */
+        }
+
+        .canvas-title {
+            font-size: 0.85rem;
+            font-weight: bold;
+            margin-bottom: 0.25rem;
+            color: #64748b;
+            flex: 0 0 auto;
+        }
+
+        .sim-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 0.25rem;
+            flex: 0 0 auto;
+        }
+
+        .sim-header .canvas-title {
+            margin-bottom: 0;
+        }
+
+        .canvas-note {
+            font-size: 0.85rem;
+            font-weight: bold;
+            color: #64748b;
+        }
+
+        canvas {
+            border-radius: 4px;
+            background-color: #f1f5f9;
+            display: block;
+            width: 100%;
+            height: 100%;
+            min-height: 0;
+            flex: 1;
+        }
+
+        #simCanvas { 
+            object-fit: contain; /* シミュレーションはアスペクト比を保つ */
+        }
+        
+        #graphCanvas { 
+            /* object-fit: fill; を削除して文字の歪みを解消 */
+            background-color: #ffffff;
+        }
+
+        /* 右側：コントロールパネル */
+        .control-panel {
+            width: 320px; /* 幅を少し拡大 */
+            background-color: var(--panel-bg);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 1.5rem; /* 内側の余白を拡大 */
+            box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05);
+            display: flex;
+            flex-direction: column;
+            gap: 1.5rem; /* 要素間の隙間を拡大 */
+            flex-shrink: 0;
+            overflow-y: auto;
+            justify-content: space-evenly; /* 縦方向に均等配置して余白を埋める */
+        }
+
+        .btn-group { display: flex; gap: 0.75rem; }
+
+        button {
+            flex: 1;
+            padding: 0.75rem; /* ボタンを大きく */
+            border: none;
+            border-radius: 6px;
+            font-size: 1.15rem; /* 文字を大きく */
+            font-weight: bold;
+            cursor: pointer;
+            transition: background-color 0.2s;
+            color: white;
+            min-height: 50px; /* タップ領域を拡大 */
+        }
+
+        .btn-play { background-color: var(--primary); }
+        .btn-play:hover { background-color: var(--primary-hover); }
+        .btn-reset { background-color: #64748b; }
+        .btn-reset:hover { background-color: #475569; }
+
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+        }
+
+        .control-group label {
+            display: flex;
+            justify-content: space-between;
+            font-size: 1.05rem; /* 文字を大きく */
+            font-weight: bold;
+        }
+
+        input[type="range"] {
+            width: 100%;
+            height: 44px; /* スライダーを太く */
+            margin: 0;
+            cursor: pointer;
+        }
+
+        .checkbox-label {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            font-size: 1.05rem; /* 文字を大きく */
+            font-weight: bold;
+            cursor: pointer;
+            min-height: 44px; /* タップ領域を拡大 */
+        }
+
+        input[type="checkbox"] {
+            width: 1.5rem; /* チェックボックスを大きく */
+            height: 1.5rem;
+            cursor: pointer;
+        }
+
+        /* 縦向き時の警告オーバーレイ */
+        .orientation-warning {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background-color: rgba(0, 0, 0, 0.85);
+            color: white;
+            z-index: 9999;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+            padding: 2rem;
+        }
+        .orientation-warning p { font-size: 1.2rem; font-weight: bold; }
+        .orientation-warning svg { width: 48px; height: 48px; margin-bottom: 1rem; fill: white; }
+
+        @media (orientation: portrait) and (max-width: 768px) {
+            .orientation-warning { display: flex; }
+            .container { pointer-events: none; filter: blur(3px); }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="orientation-warning">
+        <svg viewBox="0 0 24 24"><path d="M16,1H8C6.34,1 5,2.34 5,4V20C5,21.66 6.34,23 8,23H16C17.66,23 19,21.66 19,20V4C19,2.34 17.66,1 16,1M17,19H7V5H17V19Z" transform="rotate(90 12 12)"/></svg>
+        <p>画面を横向きにしてご使用ください</p>
+    </div>
+
+    <header class="header">
+        <h1>ばねでつながれた二物体との衝突</h1>
+    </header>
+
+    <div class="container">
+        <!-- 上部：シミュレーション描画領域（大きく） -->
+        <div class="canvas-container top-sim">
+            <div class="sim-header">
+                <div class="canvas-title" id="canvasTitle">シミュレーション (カメラ追従)</div>
+                <div class="canvas-note">※A〜Cの質量は、すべて等しい</div>
+            </div>
+            <canvas id="simCanvas" width="1200" height="300"></canvas>
+        </div>
+
+        <!-- 下部：グラフと操作パネル -->
+        <div class="bottom-area">
+            <!-- 左下：グラフ -->
+            <div class="canvas-container graph-container">
+                <div class="canvas-title">速度の時間変化</div>
+                <canvas id="graphCanvas" width="840" height="240"></canvas>
+            </div>
+
+            <!-- 右下：操作パネル -->
+            <div class="control-panel">
+                <div class="btn-group">
+                    <button id="playBtn" class="btn-play">再生</button>
+                    <button id="resetBtn" class="btn-reset">リセット</button>
+                </div>
+
+                <div class="control-group">
+                    <label>
+                        <span>物体Aの初速度 v₀</span>
+                        <span id="v0Val">100</span>
+                    </label>
+                    <input type="range" id="v0Slider" min="20" max="140" step="10" value="100">
+                </div>
+
+                <label class="checkbox-label">
+                    <input type="checkbox" id="vectorToggle" checked>
+                    速度・力のベクトルを表示
+                </label>
+
+                <label class="checkbox-label">
+                    <input type="checkbox" id="cameraToggle">
+                    カメラを重心に追従させる
+                </label>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- HTML要素の取得 ---
+        const simCanvas = document.getElementById('simCanvas');
+        const simCtx = simCanvas.getContext('2d');
+        const graphCanvas = document.getElementById('graphCanvas');
+        const graphCtx = graphCanvas.getContext('2d');
+
+        const playBtn = document.getElementById('playBtn');
+        const resetBtn = document.getElementById('resetBtn');
+        const v0Slider = document.getElementById('v0Slider');
+        const vectorToggle = document.getElementById('vectorToggle');
+        const cameraToggle = document.getElementById('cameraToggle');
+        const canvasTitle = document.getElementById('canvasTitle');
+
+        const displayEls = {
+            v0: document.getElementById('v0Val')
+        };
+
+        // --- 物理パラメータと状態変数 ---
+        let isPlaying = false;
+        let animationId = null;
+        let time = 0;
+        let hasCollided = false;
+        let collisionTime = 0; // 衝突時刻を記録
+        const dt = 1/60; // 物理シミュレーションの時間刻み(秒)
+        const blockW = 60; // ブロックの幅 (拡大)
+        const blockH = 60; // ブロックの高さ (拡大)
+        const floorY = 220; // 床のY座標 (キャンバス高さに合わせて調整)
+        const initialSpringLength = 150; // ばねの自然長 (拡大に合わせて調整)
+
+        // グラフ用データ履歴
+        let dataHistory = [];
+        const GRAPH_TIME_WINDOW = 13.0; // グラフに表示する時間幅(秒) - 約2周期分
+
+        // 物体オブジェクト
+        let objA = { x: 0, v: 0, m: 1, label: 'A', color: '#8b5cf6' };
+        let objB = { x: 0, v: 0, m: 1, label: 'B', color: '#ef4444' };
+        let objC = { x: 0, v: 0, m: 1, label: 'C', color: '#3b82f6' };
+        
+        let springK = 0.5; // ばね定数を0.5で固定
+
+        // --- 初期化関数 ---
+        function initSimulation() {
+            isPlaying = false;
+            playBtn.textContent = "再生";
+            playBtn.style.backgroundColor = "var(--primary)";
+            playBtn.disabled = false;
+            time = 0;
+            hasCollided = false;
+            collisionTime = 0;
+            dataHistory = [];
+
+            // パラメータ取得
+            const m = 1.0; // 質量は 1.0 kg に固定
+            const v0 = parseFloat(v0Slider.value);
+            springK = 0.5; // 固定
+
+            // 物体の初期状態設定
+            objA = { x: 50, v: v0, m: m, label: 'A', color: '#8b5cf6' };
+            objB = { x: 250, v: 0, m: m, label: 'B', color: '#ef4444' };
+            objC = { x: 250 + blockW + initialSpringLength, v: 0, m: m, label: 'C', color: '#3b82f6' };
+
+            updateDisplayValues();
+            draw();
+        }
+
+        // --- 物理更新ループ ---
+        function updatePhysics() {
+            // 1. AとBの衝突判定 (弾性衝突)
+            if (!hasCollided && objA.x + blockW >= objB.x) {
+                hasCollided = true;
+                collisionTime = time; // 衝突した時刻を記録
+                // 質量が同じなら速度交換だが、念のため一般的な弾性衝突の公式
+                let newVa = ((objA.m - objB.m) * objA.v + 2 * objB.m * objB.v) / (objA.m + objB.m);
+                let newVb = (2 * objA.m * objA.v + (objB.m - objA.m) * objB.v) / (objA.m + objB.m);
+                objA.v = newVa;
+                objB.v = newVb;
+                // めり込み防止
+                objA.x = objB.x - blockW;
+            }
+
+            // 2. BとC間のばねの力
+            let currentSpringLength = (objC.x) - (objB.x + blockW);
+            let dx = currentSpringLength - initialSpringLength; // 正なら伸び、負なら縮み
+            let forceB = springK * dx;  // Bが受ける力（縮んでいれば負＝左向き）
+            let forceC = -springK * dx; // Cが受ける力（縮んでいれば正＝右向き）
+
+            // 3. 加速度から速度を更新 (シンプレクティック・オイラー法)
+            let aA = 0;
+            let aB = forceB / objB.m;
+            let aC = forceC / objC.m;
+
+            objA.v += aA * dt;
+            if (hasCollided) {
+                objB.v += aB * dt;
+                objC.v += aC * dt;
+            }
+            
+            // 4. 速度から位置を更新
+            objA.x += objA.v * dt;
+            objB.x += objB.v * dt;
+            objC.x += objC.v * dt;
+
+            time += dt;
+
+            // グラフ用データ記録 (衝突してから記録を開始し、ウィンドウ幅に達するまで記録)
+            if (hasCollided && (time - collisionTime) <= GRAPH_TIME_WINDOW) {
+                let vG = (objB.m * objB.v + objC.m * objC.v) / (objB.m + objC.m);
+                dataHistory.push({
+                    t: time,
+                    vA: objA.v,
+                    vB: objB.v,
+                    vC: objC.v,
+                    vG: vG,
+                    dx: dx
+                });
+
+                // 左にスクロールさせないため、古いデータの削除(shift)を行わない
+            }
+        }
+
+        // --- 描画処理 ---
+        function draw() {
+            // -- シミュレーション描画 --
+            simCtx.clearRect(0, 0, simCanvas.width, simCanvas.height);
+
+            // カメラのオフセット（重心を少し右寄りに追従）
+            let cameraX = 0;
+            if (hasCollided && cameraToggle.checked) {
+                let centerOfMass = (objB.m * objB.x + objC.m * objC.x) / (objB.m + objC.m);
+                // 画面中央より左に配置するためのオフセット
+                cameraX = centerOfMass - simCanvas.width / 2 + blockW; 
+                // カメラが後退しないようにする
+                if (cameraX < 0) cameraX = 0;
+            }
+
+            simCtx.save();
+            simCtx.translate(-cameraX, 0);
+
+            // 床の描画
+            let floorEnd = cameraX + simCanvas.width;
+            
+            simCtx.beginPath();
+            simCtx.moveTo(cameraX, floorY);
+            simCtx.lineTo(floorEnd, floorY);
+            simCtx.strokeStyle = '#94a3b8';
+            simCtx.lineWidth = 2;
+            simCtx.stroke();
+
+            // ばねの描画
+            let springStartX = objB.x + blockW;
+            let springEndX = objC.x;
+            drawSpring(simCtx, springStartX, springEndX, floorY - blockH/2, 10, 15);
+
+            // BとCの重心(G)の描画
+            let cgX = (objB.m * (objB.x + blockW/2) + objC.m * (objC.x + blockW/2)) / (objB.m + objC.m);
+            simCtx.beginPath();
+            simCtx.strokeStyle = '#10b981'; // 緑色
+            simCtx.lineWidth = 2;
+            simCtx.setLineDash([5, 5]);
+            simCtx.moveTo(cgX, floorY - blockH * 1.5);
+            simCtx.lineTo(cgX, floorY);
+            simCtx.stroke();
+            simCtx.setLineDash([]);
+            
+            simCtx.fillStyle = '#10b981';
+            simCtx.beginPath();
+            simCtx.arc(cgX, floorY - blockH / 2, 5, 0, Math.PI * 2);
+            simCtx.fill();
+            
+            simCtx.font = 'bold 16px Arial';
+            simCtx.fillText('G', cgX, floorY - blockH * 1.5 - 10);
+
+            // 力の計算（描画用）
+            let dx = hasCollided ? ((objC.x) - (objB.x + blockW) - initialSpringLength) : 0;
+            let forceB = hasCollided ? springK * dx : 0;  // 縮んでいれば負(左)
+            let forceC = hasCollided ? -springK * dx : 0; // 縮んでいれば正(右)
+
+            // 物体の描画
+            drawBlock(simCtx, objA, 0);
+            drawBlock(simCtx, objB, forceB);
+            drawBlock(simCtx, objC, forceC);
+
+            simCtx.restore();
+
+            // -- グラフ描画 --
+            drawGraph();
+            updateDisplayValues();
+        }
+
+        // ブロック描画ヘルパー
+        function drawBlock(ctx, obj, force = 0) {
+            ctx.fillStyle = obj.color;
+            ctx.fillRect(obj.x, floorY - blockH, blockW, blockH);
+            ctx.strokeStyle = '#000';
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(obj.x, floorY - blockH, blockW, blockH);
+
+            ctx.fillStyle = 'white';
+            ctx.font = 'bold 16px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(obj.label, obj.x + blockW/2, floorY - blockH/2);
+
+            // 速度ベクトル描画 (物体Aは非表示)
+            if (vectorToggle.checked && Math.abs(obj.v) > 0.1 && obj.label !== 'A') {
+                drawArrow(ctx, obj.x + blockW/2, floorY - blockH - 15, obj.v * 0.8, obj.color); // 長さの倍率と高さを調整
+            }
+            
+            // 力ベクトル描画
+            if (vectorToggle.checked && Math.abs(force) > 0.1) {
+                drawArrow(ctx, obj.x + blockW/2, floorY - blockH/2, force * 2.0, '#f97316'); // オレンジ色、倍率を調整
+            }
+        }
+
+        // ばね描画ヘルパー (ジグザグ線)
+        function drawSpring(ctx, x1, x2, y, coils, width) {
+            ctx.beginPath();
+            ctx.strokeStyle = '#64748b';
+            ctx.lineWidth = 2;
+            
+            let length = x2 - x1;
+            let step = length / (coils + 1);
+            
+            ctx.moveTo(x1, y);
+            for (let i = 1; i <= coils; i++) {
+                let cx = x1 + step * i;
+                let cy = y + (i % 2 === 0 ? width/2 : -width/2);
+                ctx.lineTo(cx, cy);
+            }
+            ctx.lineTo(x2, y);
+            ctx.stroke();
+        }
+
+        // 矢印描画ヘルパー
+        function drawArrow(ctx, x, y, length, color) {
+            let headlen = 16; // 矢印の頭を少し大きく
+            let angle = length > 0 ? 0 : Math.PI;
+            let sign = length > 0 ? 1 : -1;
+
+            ctx.beginPath();
+            ctx.strokeStyle = color;
+            ctx.fillStyle = color;
+            ctx.lineWidth = 4; // バランスをとるため少し調整
+            ctx.lineCap = 'round'; // 線の先端を丸くしてはみ出しを防ぐ
+            ctx.lineJoin = 'round'; // 角を丸くする
+
+            // 棒の部分が矢印の頭から突き抜けないように少し手前で止める
+            let shaftLength = length;
+            if (Math.abs(length) > headlen) {
+                shaftLength = length - sign * (headlen * 0.8);
+            } else {
+                shaftLength = 0; // 矢印が短すぎる場合は頭のみ描画
+            }
+
+            if (Math.abs(shaftLength) > 0) {
+                ctx.moveTo(x, y);
+                ctx.lineTo(x + shaftLength, y);
+                ctx.stroke();
+            }
+
+            // 矢印の頭 (三角形)
+            ctx.beginPath();
+            ctx.moveTo(x + length, y);
+            ctx.lineTo(x + length - headlen * Math.cos(angle - Math.PI/6), y - headlen * Math.sin(angle - Math.PI/6));
+            ctx.lineTo(x + length - headlen * Math.cos(angle + Math.PI/6), y - headlen * Math.sin(angle + Math.PI/6));
+            ctx.closePath(); // 三角形を閉じる
+            ctx.fill();
+        }
+
+        // --- グラフ描画 ---
+        function drawGraph() {
+            // 文字や線の歪みを防ぐため、キャンバスの内部解像度を表示サイズに合わせる
+            if (graphCanvas.width !== graphCanvas.clientWidth || graphCanvas.height !== graphCanvas.clientHeight) {
+                graphCanvas.width = graphCanvas.clientWidth;
+                graphCanvas.height = graphCanvas.clientHeight;
+            }
+
+            graphCtx.clearRect(0, 0, graphCanvas.width, graphCanvas.height);
+            
+            // グラフ背景を白にして視認性を上げる
+            graphCtx.fillStyle = '#ffffff';
+            graphCtx.fillRect(0, 0, graphCanvas.width, graphCanvas.height);
+
+            const w = graphCanvas.width;
+            const h = graphCanvas.height;
+            const paddingX = 40;
+            const paddingYTop = 40; // 凡例用の余白を広げる (元は30)
+            const paddingYBottom = 20; // 軸ラベル用の余白
+            const graphW = w - paddingX * 2;
+            const graphH = h - paddingYTop - paddingYBottom;
+
+            // X軸(時間)のスケール設定 (衝突時刻を基準に固定)
+            let startTime = collisionTime;
+
+            // Y軸のスケール設定
+            // 速度の最大値をスライダーの最大値(140)で固定し、比較可能にする
+            const maxV = parseFloat(v0Slider.max); 
+
+            // 座標変換関数 (v-tグラフ専用)
+            // 0 ~ maxV を graphH いっぱいに表示する
+            const getX = t => paddingX + ((t - startTime) / GRAPH_TIME_WINDOW) * graphW;
+            const getY_V = v => paddingYTop + graphH - (v / maxV) * graphH; 
+
+            // グリッドと軸の描画
+            graphCtx.strokeStyle = '#94a3b8'; // 軸の線を濃くして視認性アップ
+            graphCtx.lineWidth = 2; // 軸の線を太く
+            graphCtx.beginPath();
+            
+            // 横軸 (速度0の線)
+            let yZeroV = getY_V(0);
+            graphCtx.moveTo(paddingX, yZeroV); graphCtx.lineTo(w - paddingX, yZeroV);
+            
+            // 縦軸 (左端の線)
+            graphCtx.moveTo(paddingX, paddingYTop); graphCtx.lineTo(paddingX, h - paddingYBottom);
+            
+            graphCtx.stroke();
+
+            // 軸ラベル
+            graphCtx.fillStyle = '#334155'; // テキスト色を濃く
+            graphCtx.font = 'bold 12px Arial'; // フォントを太字に
+            graphCtx.textAlign = 'right';
+            graphCtx.textBaseline = 'middle';
+            graphCtx.fillText('0', paddingX - 5, yZeroV);
+            graphCtx.fillText(maxV, paddingX - 5, getY_V(maxV));
+
+            // データがある場合のみプロットを描画
+            if (dataHistory.length > 0) {
+                // データのプロット関数
+                const plotLine = (valFn, colorHex, lineWidth = 5) => { // デフォルトの太さを5に変更
+                    graphCtx.beginPath();
+                    // CanvasのstrokeStyleに直接カラーコードを指定（CSS変数不可回避）
+                    graphCtx.strokeStyle = colorHex; 
+                    graphCtx.lineWidth = lineWidth; // 線を太くして視認性アップ
+                    graphCtx.lineJoin = 'round'; // 角を丸くして滑らかに
+                    graphCtx.lineCap = 'round';
+                    for (let i = 0; i < dataHistory.length; i++) {
+                        let d = dataHistory[i];
+                        let px = getX(d.t);
+                        let py = getY_V(valFn(d));
+                        if (i === 0) graphCtx.moveTo(px, py);
+                        else graphCtx.lineTo(px, py);
+                    }
+                    graphCtx.stroke();
+                };
+
+                // 速度 vB (赤)
+                plotLine(d => d.vB, '#ef4444', 5);
+                // 速度 vC (青)
+                plotLine(d => d.vC, '#3b82f6', 5);
+                // 速度 vG 重心 (緑) - 少し細めに描画して区別
+                plotLine(d => d.vG, '#10b981', 3);
+            }
+
+            // 凡例 (常に表示) - 下付き文字対応
+            const drawLegend = (color, textMain, textSub, textRest, x, y) => {
+                graphCtx.fillStyle = color;
+                graphCtx.textAlign = 'left';
+                graphCtx.textBaseline = 'alphabetic';
+                
+                graphCtx.font = 'bold 16px Arial'; // フォントサイズを拡大
+                graphCtx.fillText('■ ' + textMain, x, y);
+                let w1 = graphCtx.measureText('■ ' + textMain).width;
+                
+                graphCtx.font = 'bold 12px Arial'; // 下付き文字サイズも拡大
+                graphCtx.fillText(textSub, x + w1, y + 4); // Y座標を少し下げる
+                let w2 = graphCtx.measureText(textSub).width;
+                
+                graphCtx.font = 'bold 16px Arial'; // フォントサイズを拡大
+                graphCtx.fillText(textRest, x + w1 + w2, y);
+            };
+
+            // 凡例の間隔を広げて見やすく配置
+            drawLegend('#ef4444', 'v', 'B', ' (赤)', paddingX, paddingYTop - 15);
+            drawLegend('#3b82f6', 'v', 'C', ' (青)', paddingX + 110, paddingYTop - 15);
+            drawLegend('#10b981', 'v', 'G', ' 重心 (緑)', paddingX + 220, paddingYTop - 15);
+        }
+
+        // --- UI表示更新 ---
+        function updateDisplayValues() {
+            displayEls.v0.textContent = v0Slider.value;
+        }
+
+        // --- アニメーションループ ---
+        function animate() {
+            if (isPlaying) {
+                updatePhysics();
+                draw();
+                // 終了状態になっていなければ次のフレームをリクエスト
+                if (isPlaying) {
+                    animationId = requestAnimationFrame(animate);
+                }
+            }
+        }
+
+        // --- イベントリスナー ---
+        playBtn.addEventListener('click', () => {
+            isPlaying = !isPlaying;
+            if (isPlaying) {
+                playBtn.textContent = "一時停止";
+                playBtn.style.backgroundColor = "#eab308"; // 黄色
+                animate();
+            } else {
+                playBtn.textContent = "再生";
+                playBtn.style.backgroundColor = "var(--primary)";
+                cancelAnimationFrame(animationId);
+            }
+        });
+
+        resetBtn.addEventListener('click', () => {
+            cancelAnimationFrame(animationId);
+            initSimulation();
+        });
+
+        // スライダー操作時にリアルタイム反映（停止時のみ）
+        [v0Slider].forEach(slider => {
+            slider.addEventListener('input', () => {
+                if (!isPlaying && !hasCollided) {
+                    initSimulation();
+                } else {
+                    updateDisplayValues();
+                }
+            });
+        });
+
+        vectorToggle.addEventListener('change', draw);
+
+        cameraToggle.addEventListener('change', () => {
+            canvasTitle.textContent = cameraToggle.checked ? "シミュレーション (カメラ追従)" : "シミュレーション (固定カメラ)";
+            draw();
+        });
+
+        // スペースキーで再生/一時停止
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'Space') {
+                e.preventDefault(); // 画面スクロールを防ぐ
+                playBtn.click();
+            }
+        });
+
+        // 初期化実行
+        window.onload = () => {
+            canvasTitle.textContent = cameraToggle.checked ? "シミュレーション (カメラ追従)" : "シミュレーション (固定カメラ)";
+            initSimulation();
+        };
+
+    </script>
+</body>
+</html>
